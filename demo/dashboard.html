@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tableau de bord de la station météo</title>
+<style>
+:root{--bg:#F5F3EE;--card:#FFFFFF;--ink:#1E293B;--mut:#64748B;--acc:#E8A33D;--ok:#2A9D8F;--bad:#D64545;--line:#D6D3CB}
+@media (prefers-color-scheme:dark){:root{--bg:#0F172A;--card:#1E293B;--ink:#F5F3EE;--mut:#94A3B8;--line:#334155}}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,sans-serif}
+main{max-width:1000px;margin:0 auto;padding:16px}
+h1{font-size:1.5rem;margin:0 0 8px}h2{font-size:1.05rem;margin:0 0 8px}
+.card{background:var(--card);border-radius:12px;padding:14px;margin-bottom:14px}
+.ctl{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center}
+button{font:inherit;padding:8px 16px;border-radius:8px;border:1px solid var(--line);background:var(--acc);color:#1E293B;cursor:pointer;font-weight:600}
+button.sec{background:var(--bg);color:var(--ink);font-weight:400}
+input[type=number]{width:70px;font:inherit;padding:6px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;margin-bottom:14px}
+.grid .card{margin:0}
+.big{font-size:2rem;font-weight:700;margin:0}
+.mut{color:var(--mut);font-size:.9rem;margin:4px 0 0}
+canvas{width:100%;height:50px;display:block;margin-top:8px}
+#alerte{display:none;background:var(--bad);color:#fff;font-weight:700;padding:12px 14px;border-radius:12px;margin-bottom:14px}
+pre{margin:0;min-height:150px;max-height:230px;overflow:auto;font-size:.85rem}
+table{border-collapse:collapse;width:100%;font-size:.95rem}
+th,td{text-align:right;padding:6px 8px;border-bottom:1px solid var(--line)}th:first-child,td:first-child{text-align:left}
+#st{color:var(--bad);font-weight:600}
+</style>
+</head>
+<body>
+<main>
+<h1>Tableau de bord de la station météo</h1>
+<section class="card ctl">
+<label>Durée (s) <input id="duree" type="number" min="5" max="3600" value="60"></label>
+<label><input type="checkbox" id="chaud"> Forcer T à 45 °C (--force-chaud)</label>
+<label><input type="checkbox" id="fifo"> Sans FIFO (--sans-fifo)</label>
+<label><input type="checkbox" id="mlock"> Sans mlockall (--sans-mlockall)</label>
+<label><input type="checkbox" id="auto" checked> Relancer automatiquement si je change une option</label>
+<button id="go">Lancer</button><button id="stop" class="sec">Arrêter</button>
+<span id="st"></span>
+</section>
+<div id="alerte"></div>
+<div class="grid">
+<section class="card"><h2>Température</h2><p class="big" id="vT">–</p><canvas id="cT"></canvas></section>
+<section class="card"><h2>Humidité</h2><p class="big" id="vH">–</p><canvas id="cH"></canvas></section>
+<section class="card"><h2>Pression</h2><p class="big" id="vP">–</p><canvas id="cP"></canvas></section>
+</div>
+<section class="card"><h2>Sortie du programme</h2><pre id="log"></pre></section>
+<section class="card" id="fin" style="display:none"><h2>Jitter par tâche (run terminé)</h2>
+<table id="tab"></table>
+<h2 style="margin-top:14px">Journal (<code>journal.log</code>)</h2><pre id="jr" style="min-height:0"></pre></section>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let D,L,actif=false,relance=false,live=false;
+function reset(){D={T:[],H:[],P:[]};L=[];$('alerte').style.display='none';$('fin').style.display='none';['vT','vH','vP'].forEach(i=>$(i).textContent='–');['cT','cH','cP'].forEach(c=>spark(c,[]));showLog();}
+function spark(id,a){const cv=$(id),w=cv.width=cv.clientWidth,h=cv.height=50,x=cv.getContext('2d');x.clearRect(0,0,w,h);if(a.length<2)return;
+ const mn=Math.min(...a),mx=Math.max(...a),r=(mx-mn)||1;x.strokeStyle=getComputedStyle(document.documentElement).getPropertyValue('--ok');x.lineWidth=2;x.beginPath();
+ a.forEach((v,i)=>{const px=2+i/(a.length-1)*(w-4),py=h-4-(v-mn)/r*(h-8);i?x.lineTo(px,py):x.moveTo(px,py);});x.stroke();}
+function log(s){L.push(s);if(L.length>14)L.shift();showLog();}
+function showLog(){const p=$('log');p.textContent=(L||[]).join('\n');p.scrollTop=p.scrollHeight;}
+const es=new EventSource('/events');
+es.onmessage=e=>{const v=JSON.parse(e.data);
+ if(v.type==='debut'){actif=true;relance=false;live=!!v.live;reset();$('st').textContent='';}
+ else if(v.type==='mesure'){D.T.push(v.T);D.H.push(v.H);D.P.push(v.P);
+  $('vT').textContent=v.T.toFixed(1)+' °C';$('vH').textContent=v.H.toFixed(1)+' %';$('vP').textContent=v.P.toFixed(1)+' hPa';
+  spark('cT',D.T);spark('cH',D.H);spark('cP',D.P);log('['+v.heure+'] T='+v.T.toFixed(1)+' C  H='+v.H.toFixed(1)+' %  P='+v.P.toFixed(1)+' hPa');}
+ else if(v.type==='alerte'){$('alerte').style.display='block';$('alerte').textContent=v.texte;log(v.texte);}
+ else if(v.type==='ligne'){if(!v.texte.startsWith('jitter :'))log(v.texte);}
+ else if(v.type==='fin'){$('fin').style.display='block';
+  $('tab').innerHTML='<tr><th>Tâche</th><th>n</th><th>P50 (ms)</th><th>P99 (ms)</th><th>P99.9 (ms)</th><th>Max (ms)</th><th>Échéance (ms)</th><th>Ratées</th></tr>'+
+   v.stats.map(s=>'<tr><td>'+s.tache+'</td><td>'+s.n+'</td><td>'+s.p50.toFixed(3)+'</td><td>'+s.p99.toFixed(3)+'</td><td>'+s.p999.toFixed(3)+'</td><td>'+s.max.toFixed(3)+'</td><td>'+s.echeance+'</td><td>'+s.ratees+' ('+s.pct.toFixed(2)+' %)</td></tr>').join('');
+  $('jr').textContent=v.journal.join('\n');actif=false;if(relance){relance=false;lancer();}}};
+function lancer(){fetch('/start',{method:'POST',body:JSON.stringify({duree:+$('duree').value,force_chaud:$('chaud').checked,sans_fifo:$('fifo').checked,sans_mlockall:$('mlock').checked})}).then(r=>r.json()).then(j=>{if(!j.ok)$('st').textContent=j.erreur;});}
+$('go').onclick=lancer;
+['chaud','fifo','mlock'].forEach(i=>{$(i).onchange=()=>{if(!actif)return;
+ if(i==='chaud'&&live){fetch('/chaud',{method:'POST',body:JSON.stringify({actif:$('chaud').checked})}).then(r=>r.json()).then(j=>{$('st').textContent=j.ok?'':j.erreur;});}
+ else if($('auto').checked){relance=true;fetch('/stop',{method:'POST',body:'{}'});}
+ };});
+$('stop').onclick=()=>fetch('/stop',{method:'POST',body:'{}'});
+reset();
+</script>
+</body>
+</html>
