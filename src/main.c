@@ -34,6 +34,14 @@ static void sur_signal(int sig) {
     arret = 1;
 }
 
+/* Commande vive (demonstration) : SIGUSR1 force T a 45 C, SIGUSR2 revient au mode normal.
+   Le gestionnaire ne fait que poser un drapeau ; la boucle principale applique l'ordre. */
+static volatile sig_atomic_t demande_chaud = -1;   /* -1 : rien, 1 : forcer, 0 : normal */
+
+static void sur_signal_chaud(int sig) {
+    demande_chaud = (sig == SIGUSR1) ? 1 : 0;
+}
+
 static void usage(const char *prog) {
     fprintf(stderr,
             "Usage : %s [--duree SECONDES] [--sortie fichier.csv] [--meteo fichier.csv]\n"
@@ -116,6 +124,10 @@ int main(int argc, char **argv) {
     sigemptyset(&sa.sa_mask);
     sigaction(SIGINT, &sa, NULL);
     sigaction(SIGTERM, &sa, NULL);
+    struct sigaction sc = { .sa_handler = sur_signal_chaud };
+    sigemptyset(&sc.sa_mask);
+    sigaction(SIGUSR1, &sc, NULL);   /* forcer T a 45 C */
+    sigaction(SIGUSR2, &sc, NULL);   /* retour a la temperature normale */
     if (!sans_mlockall && mlockall(MCL_CURRENT | MCL_FUTURE) != 0)
         fprintf(stderr, "mlockall : %s -> lancer avec sudo (verrouillage memoire impossible)\n",
                 strerror(errno));
@@ -163,6 +175,12 @@ int main(int argc, char **argv) {
                 clock_gettime(CLOCK_MONOTONIC, &maintenant);
                 if (diff_us(&maintenant, &fin) <= 0)   /* fin - maintenant <= 0 : c'est l'heure */
                     break;
+            }
+            int d = demande_chaud;
+            if (d != -1) {
+                demande_chaud = -1;
+                capteur_forcer_temperature(d ? 45.0 : 0.0);
+                fprintf(stderr, "commande-vive : temperature %s\n", d ? "forcee a 45 C" : "normale");
             }
             nanosleep(&pas, NULL);   /* dort ~100 ms, interrompu par Ctrl+C (arret passe a 1) */
         }
